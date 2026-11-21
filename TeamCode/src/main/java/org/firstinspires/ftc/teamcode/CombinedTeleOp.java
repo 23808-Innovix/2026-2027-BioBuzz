@@ -32,6 +32,15 @@ public class CombinedTeleOp extends OpMode {
     private ShooterSubsystem shooterSubsystem;
     private static final double SHOOTER_TARGET_TICKS_PER_SECOND = 1250.0;
     private boolean transferFeeding;
+    // Feed one ball at a time: spin up, feed a short pulse, wait for recovery, repeat.
+    private static final double READY_FRACTION = 0.97;   // shooter counts as up to speed at 97% of target
+    private static final long FEED_PULSE_MS = 150;        // how long the transfer runs per ball
+    private static final long MIN_RECOVERY_MS = 250;      // wait for the ball to leave and the wheel to dip
+    private static final long SETTLE_MS = 100;            // speed must stay ready this long before next feed
+    private enum FeedState { SPIN_UP, FEEDING, RECOVERING }
+    private FeedState feedState = FeedState.SPIN_UP;
+    private long stateStartMs;
+    private long readySinceMs = -1;
     // ADDED: automatedDrive was never declared, so the drive block below did not compile.
     // false keeps manual stick driving on, which is how this TeleOp runs.
     private final boolean automatedDrive = false;
@@ -137,13 +146,54 @@ public class CombinedTeleOp extends OpMode {
             shooterSubsystem.stop();
         }
 
-        double shooterVelocity = Math.abs(shooterSubsystem.getVelocityTicksPerSecond()); //change shooter speed - too fast
+        double shooterVelocity = Math.abs(shooterSubsystem.getVelocityTicksPerSecond());
+        boolean atSpeed = shooterVelocity >= SHOOTER_TARGET_TICKS_PER_SECOND * READY_FRACTION;
+        long now = System.currentTimeMillis();
+
         if (!shooterRequested) {
+            // Released the trigger: reset the cycle.
+            feedState = FeedState.SPIN_UP;
+            readySinceMs = -1;
             transferFeeding = false;
-        } else if (!transferFeeding && shooterVelocity >= SHOOTER_TARGET_TICKS_PER_SECOND * 0.96) {
-            transferFeeding = true;
-        } else if (transferFeeding && shooterVelocity < SHOOTER_TARGET_TICKS_PER_SECOND * 0.96) {
-            transferFeeding = false;
+        } else {
+            switch (feedState) {
+                case SPIN_UP:
+                    // Wait for full speed before feeding the first ball.
+                    transferFeeding = false;
+                    if (atSpeed) {
+                        feedState = FeedState.FEEDING;
+                        stateStartMs = now;
+                    }
+                    break;
+
+                case FEEDING:
+                    // Push one ball into the wheel.
+                    transferFeeding = true;
+                    if (now - stateStartMs >= FEED_PULSE_MS) {
+                        transferFeeding = false;
+                        feedState = FeedState.RECOVERING;
+                        stateStartMs = now;
+                        readySinceMs = -1;
+                    }
+                    break;
+
+                case RECOVERING:
+                    // Let the ball leave and the wheel recover before the next feed.
+                    transferFeeding = false;
+                    if (now - stateStartMs < MIN_RECOVERY_MS) {
+                        break;
+                    }
+                    if (atSpeed) {
+                        if (readySinceMs < 0) readySinceMs = now;
+                        if (now - readySinceMs >= SETTLE_MS) {
+                            feedState = FeedState.FEEDING;
+                            stateStartMs = now;
+                        }
+                    } else {
+                        readySinceMs = -1;
+                    }
+                    break;
+            }
         }
         transMotor.setPower(transferFeeding ? 0.65 : 0.0);
         //2nd/3rd less high
@@ -160,6 +210,7 @@ public class CombinedTeleOp extends OpMode {
         telemetry.addData("shooter velocity", shooterSubsystem.getVelocityTicksPerSecond());
         telemetry.addData("shooter target", SHOOTER_TARGET_TICKS_PER_SECOND);
         telemetry.addData("transfer feeding", transferFeeding);
+        telemetry.addData("feed state", feedState);
         telemetry.update();
     }
 
