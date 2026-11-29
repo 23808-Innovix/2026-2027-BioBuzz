@@ -6,10 +6,24 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileWriter;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 
 
 @TeleOp(name = "Combined TeleOp", group = "TeleOp")
@@ -30,11 +44,69 @@ public class CombinedTeleOp extends OpMode {
     private DcMotorEx intakeMotorRight;
     private DcMotorEx transMotor;
     private ShooterSubsystem shooterSubsystem;
-    private static final double SHOOTER_TARGET_TICKS_PER_SECOND = 1250.0;
+    // Launcher target speed (ticks/s). The first ball after spin-up was leaving at about
+    // 1450-1540 and went to the right height, so start at 1500.
+    // Fine-tune on the robot: gamepad 2 D-pad up / down changes it by SHOOTER_TARGET_STEP.
+    private double SHOOTER_TARGET_TICKS_PER_SECOND = 1500.0;
+    private static final double SHOOTER_TARGET_STEP = 20.0;
+    // The bottom feeder only pushes a ball up while the launcher speed is inside this window.
+    // Below it: launcher is too slow (still spinning up, or recovering after a shot).
+    // Above it: launcher is overshooting after spin-up and the ball would fly too high.
+    private static final double FEED_BELOW_TOLERANCE = 0.015;  // may be at most 1.5% under target
+    private static final double FEED_ABOVE_TOLERANCE = 0.03;   // may be at most 3% over target
+    // A ball takes ~0.85 s to travel from the feeder to the launcher wheel (seen in the logs),
+    // so the launcher speed must be steady, not just passing through the window: it has to
+    // stay inside the window this long before the feeder starts.
+    private static final double FEED_STABLE_SEC = 0.4;
+    private final ElapsedTime inWindowTimer = new ElapsedTime();
+    private boolean wasInFeedWindow = false;
     private boolean transferFeeding;
+    private String feederStatus = "off";
     // ADDED: automatedDrive was never declared, so the drive block below did not compile.
     // false keeps manual stick driving on, which is how this TeleOp runs.
     private final boolean automatedDrive = false;
+
+    // ===================== SHOOTER MEASUREMENT (logging only) =====================
+    // Nothing in this section changes how the robot behaves. It only reads sensors,
+    // shows numbers on the Driver Station / Panels, and writes a CSV file.
+
+    // Kept so we can read the launcher motor's current.
+    private DcMotorEx shooterMotor;
+    private VoltageSensor batteryVoltageSensor;
+
+    // Clock for the whole run and for measuring loop time.
+    private final ElapsedTime runTimer = new ElapsedTime();
+    private double lastLoopTime = 0.0;
+
+    // Shot detection. In the logs a ball leaving shows up as a SUDDEN speed drop of
+    // ~60-110 ticks/s within about 0.1 s, while the slow coast-down after spin-up only
+    // loses ~35 ticks/s in that time. So: compare the speed now with the average speed
+    // 0.10-0.25 s ago; a drop of SHOT_DROP_TICKS or more counts as a shot.
+    private static final double SHOT_DROP_TICKS = 50.0;
+    private static final double SHOT_BASELINE_MIN_AGE = 0.10;   // seconds
+    private static final double SHOT_BASELINE_MAX_AGE = 0.25;   // seconds
+    private static final double SHOT_MIN_GAP_SEC = 0.5;         // ignore re-triggers within one dip
+    private static final double SHOT_MIN_SPEED_FRACTION = 0.85; // ignore anything during spin-up
+
+    private final List<double[]> speedHistory = new ArrayList<>();  // {time, speed}
+    private boolean inShotDip = false;    // currently in the dip caused by a shot
+    private double dipLow = 0.0;          // lowest speed in the current dip
+    private int shotCount = 0;            // shots since the trigger was pressed
+    private double lastShotTime = -10.0;
+
+    private static class ShotRecord {
+        int number;
+        double launchSpeed;   // launcher speed just before the ball hit it
+        double lowSpeed;      // lowest speed after the ball hit it
+        double recoverSec;    // time to get back within 3% of target (-1 = not yet)
+        double batteryVolts;
+    }
+    private final List<ShotRecord> shots = new ArrayList<>();
+
+    // CSV log file on the Control Hub (see FIRST/data/ folder).
+    private BufferedWriter csv;
+    private String csvFileName = "(not created)";
+    // ===========================================================================
 
     @Override
     public void init() {
@@ -51,13 +123,24 @@ public class CombinedTeleOp extends OpMode {
         // Reverse one side so both intake rollers turn in the same physical direction.
         intakeMotorRight.setDirection(DcMotorSimple.Direction.REVERSE);
         transMotor = hardwareMap.get(DcMotorEx.class, "transMotor");
-        DcMotorEx shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
+        // Stop the feeder quickly (instead of coasting) when it is told to wait,
+        // so the next ball does not keep creeping into the launcher.
+        transMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
         shooterSubsystem = new ShooterSubsystem(shooterMotor);
+
+        // MEASUREMENT: battery voltage sensor (the Control Hub always has one).
+        if (hardwareMap.voltageSensor.iterator().hasNext()) {
+            batteryVoltageSensor = hardwareMap.voltageSensor.iterator().next();
+        }
+        openCsvLog();
     }
 
     @Override
     public void start() {
         follower.startTeleopDrive();
+        runTimer.reset();
+        lastLoopTime = 0.0;
     }
 
     @Override
@@ -98,38 +181,21 @@ public class CombinedTeleOp extends OpMode {
             );
         }
 
-//        // Press gamepad 1 Start to arm or disarm drivetrain control.
-//        if (gamepad1.startWasPressed()) {
-//            driveArmed = !driveArmed;
-//            follower.startTeleopDrive();
-//        }
-//
-//        if (driveArmed) {
-//            double driveScale = slowMode ? slowModeMultiplier : 1.0;
-//            double forward = gamepad1.dpad_up ? 1.0
-//                    : gamepad1.dpad_down ? -1.0
-//                      : -DriveInput.applyDeadzone(gamepad1.left_stick_x);
-//            double strafe = gamepad1.dpad_right ? 1.0
-//                    : gamepad1.dpad_left ? -1.0
-//                      : -DriveInput.applyDeadzone(gamepad1.left_stick_y);
-//            double turn = Math.max(-1.0, Math.min(1.0,
-//                    -DriveInput.applyDeadzone(gamepad1.right_stick_x) * TURN_SENSITIVITY));
-//            follower.setTeleOpDrive(
-//                    forward * driveScale,
-//                    strafe * driveScale,
-//                    turn * driveScale,
-//                    true
-//            );
-//        } else {
-//            follower.setTeleOpDrive(0.0, 0.0, 0.0, true);
-//        }
-
         // Gamepad 2: left bumper intakes, right bumper reverses both intake motors.
-        double intakePower = gamepad2.left_bumper ? 0.70 : (gamepad2.right_bumper ? -0.4 : 0.0);
+        double intakePower = gamepad2.left_bumper ? 0.70 : (gamepad2.right_bumper ? -0.70 : 0.0);
         intakeMotorLeft.setPower(intakePower);
         intakeMotorRight.setPower(intakePower);
 
-        // Hold the right trigger to spin up. Feed automatically once the shooter is near target speed.
+        // Gamepad 2 D-pad up/down: fine-tune the launcher target speed (and so the shot height).
+        if (gamepad2.dpadUpWasPressed()) {
+            SHOOTER_TARGET_TICKS_PER_SECOND += SHOOTER_TARGET_STEP;
+        }
+        if (gamepad2.dpadDownWasPressed()) {
+            SHOOTER_TARGET_TICKS_PER_SECOND = Math.max(0, SHOOTER_TARGET_TICKS_PER_SECOND - SHOOTER_TARGET_STEP);
+        }
+
+        // Hold the right trigger to spin up. The feeder pushes a ball up only while the
+        // launcher is at target speed (see FEED_BELOW/ABOVE_TOLERANCE).
         boolean shooterRequested = gamepad2.right_trigger > 0;
         if (shooterRequested) {
             shooterSubsystem.setVelocityTicksPerSecond(SHOOTER_TARGET_TICKS_PER_SECOND);
@@ -138,18 +204,75 @@ public class CombinedTeleOp extends OpMode {
         }
 
         double shooterVelocity = Math.abs(shooterSubsystem.getVelocityTicksPerSecond()); //change shooter speed - too fast
+        double feedMin = SHOOTER_TARGET_TICKS_PER_SECOND * (1.0 - FEED_BELOW_TOLERANCE);
+        double feedMax = SHOOTER_TARGET_TICKS_PER_SECOND * (1.0 + FEED_ABOVE_TOLERANCE);
+        boolean inFeedWindow = shooterRequested && shooterVelocity >= feedMin && shooterVelocity <= feedMax;
+        if (inFeedWindow && !wasInFeedWindow) inWindowTimer.reset();   // just entered the window
+        wasInFeedWindow = inFeedWindow;
+
         if (!shooterRequested) {
             transferFeeding = false;
-        } else if (!transferFeeding && shooterVelocity >= SHOOTER_TARGET_TICKS_PER_SECOND * 0.96) {
-            transferFeeding = true;
-        } else if (transferFeeding && shooterVelocity < SHOOTER_TARGET_TICKS_PER_SECOND * 0.96) {
+            feederStatus = "off (trigger released)";
+        } else if (shooterVelocity < feedMin) {
             transferFeeding = false;
+            feederStatus = "WAIT: launcher too slow";
+        } else if (shooterVelocity > feedMax) {
+            transferFeeding = false;
+            feederStatus = "WAIT: launcher too fast";
+        } else if (!transferFeeding && inWindowTimer.seconds() < FEED_STABLE_SEC) {
+            feederStatus = "WAIT: settling at target";
+        } else {
+            transferFeeding = true;
+            feederStatus = "FEEDING";
         }
-        transMotor.setPower(transferFeeding ? 0.65 : 0.0);
+        double transferPower = transferFeeding ? 0.60 : 0.0;
+        transMotor.setPower(transferPower);
         //2nd/3rd less high
+
+        // ===================== SHOOTER MEASUREMENT =====================
+        double now = runTimer.seconds();
+        double loopMs = (now - lastLoopTime) * 1000.0;
+        lastLoopTime = now;
+
+        double shooterAmps = shooterMotor.getCurrent(CurrentUnit.AMPS);
+        double transferAmps = transMotor.getCurrent(CurrentUnit.AMPS);
+        double batteryVolts = batteryVoltageSensor != null ? batteryVoltageSensor.getVoltage() : 0.0;
+
+        int shotEventThisLoop = detectShots(shooterRequested, shooterVelocity, now, batteryVolts);
+
+        writeCsvRow(now, loopMs, shooterRequested, shooterVelocity, shooterAmps,
+                transferFeeding, transferPower, transferAmps, batteryVolts, shotEventThisLoop);
+
+        // Panels (laptop browser): these numbers can be graphed live.
+        telemetryM.debug("shooterVelocity", shooterVelocity);
+        telemetryM.debug("shooterTarget", SHOOTER_TARGET_TICKS_PER_SECOND);
+        telemetryM.debug("shooterAmps", shooterAmps);
+        telemetryM.debug("transferAmps", transferAmps);
+        telemetryM.debug("batteryVolts", batteryVolts);
+        telemetryM.debug("transferFeeding", transferFeeding ? 1 : 0);
+        // ===============================================================
 
         telemetryM.debug("position", follower.getPose());
         telemetryM.debug("velocity", follower.getVelocity());
+
+        // Driver Station: shooter numbers first so they're easy to read.
+        telemetry.addLine("=== SHOOTER ===");
+        telemetry.addData("speed / target", "%.0f / %.0f", shooterVelocity, SHOOTER_TARGET_TICKS_PER_SECOND);
+        telemetry.addData("shooter amps", "%.2f", shooterAmps);
+        telemetry.addData("feeder", "%s (%.2f A)", feederStatus, transferAmps);
+        telemetry.addData("feed window", "%.0f - %.0f  (D-pad up/down changes target)", feedMin, feedMax);
+        telemetry.addData("battery volts", "%.2f", batteryVolts);
+        telemetry.addData("loop ms", "%.0f", loopMs);
+        telemetry.addData("shots this trigger hold", shotCount);
+        for (ShotRecord s : shots) {
+            telemetry.addLine(String.format(Locale.US,
+                    "Shot %d: launch %.0f | low %.0f | drop %.0f | recover %s",
+                    s.number, s.launchSpeed, s.lowSpeed, s.launchSpeed - s.lowSpeed,
+                    s.recoverSec < 0 ? "--" : String.format(Locale.US, "%.2fs", s.recoverSec)));
+        }
+        telemetry.addData("log file", csvFileName);
+
+        telemetry.addLine("=== DRIVE ===");
         telemetry.addData("LF power/speed", "%.2f / %.0f", driveLf.getPower(), Math.abs(driveLf.getVelocity()));
         telemetry.addData("RF power/speed", "%.2f / %.0f", driveRf.getPower(), Math.abs(driveRf.getVelocity()));
         telemetry.addData("LR power/speed", "%.2f / %.0f", driveLr.getPower(), Math.abs(driveLr.getVelocity()));
@@ -157,9 +280,6 @@ public class CombinedTeleOp extends OpMode {
         telemetry.addData("drive armed (press Start)", driveArmed);
         telemetry.addData("slow mode", slowMode);
         telemetry.addData("intake power", intakePower);
-        telemetry.addData("shooter velocity", shooterSubsystem.getVelocityTicksPerSecond());
-        telemetry.addData("shooter target", SHOOTER_TARGET_TICKS_PER_SECOND);
-        telemetry.addData("transfer feeding", transferFeeding);
         telemetry.update();
     }
 
@@ -169,5 +289,115 @@ public class CombinedTeleOp extends OpMode {
         intakeMotorRight.setPower(0);
         transMotor.setPower(0);
         shooterSubsystem.stop();
+        closeCsvLog();
+    }
+
+    // ===================== SHOOTER MEASUREMENT HELPERS =====================
+
+    /**
+     * Watches launcher speed and spots each ball leaving (a sudden speed drop).
+     * Returns the shot number if a new shot was detected this loop, otherwise 0.
+     */
+    private int detectShots(boolean shooterRequested, double velocity, double now, double batteryVolts) {
+        if (!shooterRequested) {
+            // Trigger released: reset so the next hold starts again at shot 1.
+            speedHistory.clear();
+            inShotDip = false;
+            shotCount = 0;
+            return 0;
+        }
+
+        // Keep the last half second of speed readings.
+        speedHistory.add(new double[]{now, velocity});
+        while (!speedHistory.isEmpty() && now - speedHistory.get(0)[0] > 0.5) {
+            speedHistory.remove(0);
+        }
+
+        // While in a dip: track the lowest speed, and the time to get back to the
+        // feeding window (that is when the next ball is allowed up).
+        if (inShotDip) {
+            ShotRecord last = shots.isEmpty() ? null : shots.get(shots.size() - 1);
+            dipLow = Math.min(dipLow, velocity);
+            if (last != null) last.lowSpeed = dipLow;
+            if (velocity >= SHOOTER_TARGET_TICKS_PER_SECOND * (1.0 - FEED_BELOW_TOLERANCE)) {
+                if (last != null) last.recoverSec = now - lastShotTime;
+                inShotDip = false;
+            } else if (now - lastShotTime > 3.0) {
+                inShotDip = false;   // never recovered; leave recovery as "--"
+            }
+        }
+
+        // Average speed 0.10-0.25 s ago.
+        double sum = 0;
+        int n = 0;
+        for (double[] h : speedHistory) {
+            double age = now - h[0];
+            if (age >= SHOT_BASELINE_MIN_AGE && age <= SHOT_BASELINE_MAX_AGE) {
+                sum += h[1];
+                n++;
+            }
+        }
+        if (n == 0) return 0;
+        double baseline = sum / n;
+
+        boolean upToSpeed = baseline >= SHOOTER_TARGET_TICKS_PER_SECOND * SHOT_MIN_SPEED_FRACTION;
+        if (upToSpeed && baseline - velocity >= SHOT_DROP_TICKS && now - lastShotTime > SHOT_MIN_GAP_SEC) {
+            // A ball just took energy out of the launcher.
+            shotCount++;
+            lastShotTime = now;
+            inShotDip = true;
+            dipLow = velocity;
+
+            ShotRecord s = new ShotRecord();
+            s.number = shotCount;
+            s.launchSpeed = baseline;   // speed the ball met (just before the drop)
+            s.lowSpeed = velocity;
+            s.recoverSec = -1;
+            s.batteryVolts = batteryVolts;
+            if (shotCount == 1) shots.clear();   // new trigger hold: start a fresh list
+            shots.add(s);
+            if (shots.size() > 6) shots.remove(0);
+            return shotCount;
+        }
+        return 0;
+    }
+
+    private void openCsvLog() {
+        try {
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File dir = AppUtil.ROBOT_DATA_DIR;   // /sdcard/FIRST/data on the Control Hub
+            if (!dir.exists()) dir.mkdirs();
+            File file = new File(dir, "shooter_log_" + stamp + ".csv");
+            csv = new BufferedWriter(new FileWriter(file));
+            csv.write("time_s,loop_ms,trigger_held,target_tps,shooter_tps,shooter_amps,"
+                    + "transfer_feeding,transfer_power,transfer_amps,battery_v,shot_event\n");
+            csvFileName = file.getName();
+        } catch (Exception e) {
+            csv = null;
+            csvFileName = "ERROR: " + e.getMessage();
+        }
+    }
+
+    private void writeCsvRow(double t, double loopMs, boolean trigger, double velocity, double shooterAmps,
+                             boolean feeding, double transferPower, double transferAmps,
+                             double batteryVolts, int shotEvent) {
+        if (csv == null) return;
+        try {
+            csv.write(String.format(Locale.US, "%.3f,%.1f,%d,%.0f,%.1f,%.3f,%d,%.2f,%.3f,%.2f,%d\n",
+                    t, loopMs, trigger ? 1 : 0, SHOOTER_TARGET_TICKS_PER_SECOND, velocity, shooterAmps,
+                    feeding ? 1 : 0, transferPower, transferAmps, batteryVolts, shotEvent));
+        } catch (Exception e) {
+            csv = null;   // stop logging rather than crash the OpMode
+        }
+    }
+
+    private void closeCsvLog() {
+        if (csv == null) return;
+        try {
+            csv.flush();
+            csv.close();
+        } catch (Exception ignored) {
+        }
+        csv = null;
     }
 }

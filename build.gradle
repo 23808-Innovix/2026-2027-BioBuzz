@@ -27,3 +27,22 @@ allprojects {
 repositories {
     mavenCentral()
 }
+
+// ADDED (temporary workaround): Android Studio is set to Gradle offline mode, and the Android
+// lint tool was never downloaded, so any build step that uses lint fails. These lines skip
+// those steps (the robot app doesn't need them) and create the empty "typedefs" file that a
+// later step expects from the skipped one. Remove this block once offline mode is turned off.
+subprojects { p ->
+    p.tasks.configureEach { t ->
+        if (t.name ==~ /extract.*Annotations/ || t.name.startsWith('lint')) {
+            t.enabled = false
+        }
+    }
+    if (p.name == 'FtcRobotController') {
+        ['debug', 'release'].each { v ->
+            def f = p.file("build/intermediates/annotations_typedef_file/${v}/extract${v.capitalize()}Annotations/typedefs.txt")
+            f.parentFile.mkdirs()
+            if (!f.exists()) f.text = ''
+        }
+    }
+}
