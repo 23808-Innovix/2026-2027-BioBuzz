@@ -33,3 +33,12 @@ android {
 }
 
 apply from: '../build.dependencies.gradle'
+
+// ADDED: skip the "extract annotations" step. It needs an Android lint tool that was never
+// downloaded, and Android Studio is set to Gradle offline mode, so the build failed there.
+// The robot app doesn't need this step. Remove this block once offline mode is turned off.
+tasks.configureEach { task ->
+    if (task.name ==~ /extract.*Annotations/) {
+        task.enabled = false
+    }
+}
