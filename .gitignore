@@ -1,3 +1,11 @@
 # Default ignored files
 /shelf/
+.idea/shelf/
+.idea/workspace.xml
 /workspace.xml
+
+# Build outputs
+build/
+.gradle/
+*.iml
+local.properties
