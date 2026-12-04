@@ -6,6 +6,7 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
@@ -44,6 +45,23 @@ public class CombinedTeleOp extends OpMode {
     private DcMotorEx intakeMotorRight;
     private DcMotorEx transMotor;
     private ShooterSubsystem shooterSubsystem;
+
+    // ===================== RED FLAP SERVOS (2 continuous-rotation servos) =====================
+    // The red flaps sit on one shaft, with a servo at each end. They push the ball in.
+    // While the shoot button (gamepad 2 right trigger) is HELD, both servos run at
+    // FLAP_POWER continuously, with no pauses. Release the button and they stop.
+    // In the robot configuration, set both up as "Continuous Rotation Servo" with these names:
+    private static final String FLAP_SERVO_LEFT_NAME = "flapServoLeft";
+    private static final String FLAP_SERVO_RIGHT_NAME = "flapServoRight";
+    private static final double FLAP_POWER = 1.0;   // lower (e.g. 0.6) to spin slower
+    // Direction of EACH servo, set independently. Tune one at a time:
+    //   1. Get the LEFT servo pushing the ball in (flip FLAP_LEFT_REVERSED if it pulls out).
+    //   2. Then set FLAP_RIGHT_REVERSED so the right servo turns the shaft the SAME way.
+    //      If the shaft doesn't turn and the servos buzz, they're fighting: flip FLAP_RIGHT_REVERSED.
+    private static final boolean FLAP_LEFT_REVERSED = false;
+    private static final boolean FLAP_RIGHT_REVERSED = true;   // servos face each other, so usually opposite
+    private CRServo flapServoLeft;    // null if it's not in the robot configuration
+    private CRServo flapServoRight;
     // Launcher target speed (ticks/s). The first ball after spin-up was leaving at about
     // 1450-1540 and went to the right height, so start at 1500.
     // Fine-tune on the robot: gamepad 2 D-pad up / down changes it by SHOOTER_TARGET_STEP.
@@ -122,6 +140,18 @@ public class CombinedTeleOp extends OpMode {
         intakeMotorRight = hardwareMap.get(DcMotorEx.class, "intakeMotorRight");
         // Reverse one side so both intake rollers turn in the same physical direction.
         intakeMotorRight.setDirection(DcMotorSimple.Direction.REVERSE);
+        // Red flap servos. tryGet returns null instead of crashing if a name isn't in the
+        // robot configuration yet, so the rest of the robot still works without them.
+        flapServoLeft = hardwareMap.tryGet(CRServo.class, FLAP_SERVO_LEFT_NAME);
+        flapServoRight = hardwareMap.tryGet(CRServo.class, FLAP_SERVO_RIGHT_NAME);
+        if (flapServoLeft != null) {
+            flapServoLeft.setDirection(FLAP_LEFT_REVERSED
+                    ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
+        }
+        if (flapServoRight != null) {
+            flapServoRight.setDirection(FLAP_RIGHT_REVERSED
+                    ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
+        }
         transMotor = hardwareMap.get(DcMotorEx.class, "transMotor");
         // Stop the feeder quickly (instead of coasting) when it is told to wait,
         // so the next ball does not keep creeping into the launcher.
@@ -227,6 +257,12 @@ public class CombinedTeleOp extends OpMode {
         }
         double transferPower = transferFeeding ? 0.60 : 0.0;
         transMotor.setPower(transferPower);
+
+        // Red flaps: run continuously the whole time the shoot button is held, no pauses.
+        // They do NOT wait for the launcher speed window like the bottom feeder does.
+        double flapPower = shooterRequested ? FLAP_POWER : 0.0;
+        if (flapServoLeft != null) flapServoLeft.setPower(flapPower);
+        if (flapServoRight != null) flapServoRight.setPower(flapPower);
         //2nd/3rd less high
 
         // ===================== SHOOTER MEASUREMENT =====================
@@ -280,6 +316,9 @@ public class CombinedTeleOp extends OpMode {
         telemetry.addData("drive armed (press Start)", driveArmed);
         telemetry.addData("slow mode", slowMode);
         telemetry.addData("intake power", intakePower);
+        telemetry.addData("red flaps", "%.2f  [left servo %s, right servo %s]", flapPower,
+                flapServoLeft != null ? "OK" : "NOT IN CONFIG",
+                flapServoRight != null ? "OK" : "NOT IN CONFIG");
         telemetry.update();
     }
 
@@ -287,6 +326,8 @@ public class CombinedTeleOp extends OpMode {
     public void stop() {
         intakeMotorLeft.setPower(0);
         intakeMotorRight.setPower(0);
+        if (flapServoLeft != null) flapServoLeft.setPower(0);
+        if (flapServoRight != null) flapServoRight.setPower(0);
         transMotor.setPower(0);
         shooterSubsystem.stop();
         closeCsvLog();
