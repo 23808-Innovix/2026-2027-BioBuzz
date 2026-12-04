@@ -59,7 +59,7 @@ public class CombinedTeleOp extends OpMode {
     //   2. Then set FLAP_RIGHT_REVERSED so the right servo turns the shaft the SAME way.
     //      If the shaft doesn't turn and the servos buzz, they're fighting: flip FLAP_RIGHT_REVERSED.
     private static final boolean FLAP_LEFT_REVERSED = false;
-    private static final boolean FLAP_RIGHT_REVERSED = true;   // servos face each other, so usually opposite
+    private static final boolean FLAP_RIGHT_REVERSED = false;   // servos face each other, so usually opposite
     private CRServo flapServoLeft;    // null if it's not in the robot configuration
     private CRServo flapServoRight;
     // Launcher target speed (ticks/s). The first ball after spin-up was leaving at about
