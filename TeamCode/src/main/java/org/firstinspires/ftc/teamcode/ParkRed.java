@@ -7,22 +7,16 @@ import com.pedropathing.paths.Path;
 import com.pedropathing.util.Timer;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
 
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 @Autonomous
 public class ParkRed extends OpMode {
-    private DcMotorEx shooterMotor1;
-
-    private DcMotorEx shooterMotor2;
-
     private Follower follower;
     private Timer pathTimer, actionTimer, opmodeTimer;
 
     private int pathState;
 
-    private ShooterSubsystem shooterSubsystem;
     private SpindexerSubsystem spindexerSubsystem;
 
     private final Pose startPose = new Pose(18, 132,  Math.toRadians(270));
@@ -68,11 +62,6 @@ public class ParkRed extends OpMode {
     /** This method is called once at the init of the OpMode. **/
     @Override
     public void init() {
-        shooterMotor1 = hardwareMap.get(DcMotorEx.class, "shooter1");
-        shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooter2");
-        // ADDED: commented out, ShooterSubsystem has no two-motor constructor yet.
-        // shooterSubsystem = new ShooterSubsystem(shooterMotor1, shooterMotor2);
-
         pathTimer = new Timer();
         opmodeTimer = new Timer();
         actionTimer = new Timer();

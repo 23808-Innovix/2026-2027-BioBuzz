@@ -15,7 +15,6 @@ import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 @Autonomous
 public class TaxiRedGarden extends OpMode {
-    private DcMotorEx shooterMotor;
     private DcMotorEx intakeMotor;
     private Servo spindexerServo;
 
@@ -26,7 +25,6 @@ public class TaxiRedGarden extends OpMode {
 
     private int pathState;
 
-    private ShooterSubsystem shooterSubsystem;
     private SpindexerSubsystem spindexerSubsystem;
 
 
@@ -82,9 +80,7 @@ public class TaxiRedGarden extends OpMode {
     public void init() {
         spindexerServo = hardwareMap.get(Servo.class, "spindexer");
         serializerServo = hardwareMap.get(Servo.class, "serializer");
-        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter");
         intakeMotor = hardwareMap.get(DcMotorEx.class, "intake");
-//        shooterSubsystem = new ShooterSubsystem(shooterMotor1, shoo);
         spindexerSubsystem = new SpindexerSubsystem(spindexerServo);
 
         pathTimer = new Timer();
