@@ -3,10 +3,6 @@ repositories {
     mavenCentral()
     google() // Needed for androidx
     maven { url = "https://mymaven.bylazar.com/releases" }
-
-    // FTC Dashboard
-    maven { url = "https://maven.brott.dev/" }
-
 }
 
 dependencies {
@@ -28,6 +24,7 @@ dependencies {
     // FullPanels
     implementation 'com.bylazar:fullpanels:1.0.9'
 
-    // FTC Dashboard
-    implementation 'com.acmerobotics.dashboard:dashboard:0.6.0'
+    // NOTE: FTC Dashboard (com.acmerobotics.dashboard) was removed. Its Limelight port
+    // forwarders clash with the Panels Limelight Proxy and crash the Robot Controller
+    // app on startup (java.net.BindException: Address already in use).
 }
