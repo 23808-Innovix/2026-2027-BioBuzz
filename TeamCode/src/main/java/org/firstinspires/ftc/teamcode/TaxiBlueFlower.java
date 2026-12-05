@@ -23,7 +23,6 @@ public class TaxiBlueFlower extends OpMode {
     private int pathState;
 
     private ShooterSubsystem shooterSubsystem;
-    private SpindexerSubsystem spindexerSubsystem;
 
     private final Pose startPose = new Pose(114, 8, Math.toRadians(90));
     private final Pose endPose = new Pose(114, 35, Math.toRadians(90));
