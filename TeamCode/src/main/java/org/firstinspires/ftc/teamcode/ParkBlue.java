@@ -38,7 +38,14 @@ public class ParkBlue extends OpMode {
     }
 
     public void autonomousPathUpdate() {
+        switch (pathState) {
+            case 0:
                 follower.followPath(taxiPath);
+                setPathState(1);
+                break;
+            case 1:
+                break;
+        }
     }
 
     /** These change the states of the paths and actions. It will also reset the timers of the individual switches **/

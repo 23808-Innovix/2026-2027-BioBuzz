@@ -20,7 +20,7 @@ public class ParkRed extends OpMode {
     private SpindexerSubsystem spindexerSubsystem;
 
     private final Pose startPose = new Pose(18, 132,  Math.toRadians(270));
-    private final Pose endPose = new Pose(9, 120, Math.toRadians(270));
+    private final Pose endPose = new Pose(12, 120, Math.toRadians(270));
     private Path taxiPath;
     //private PathChain grabPickup1, scorePickup1, grabPickup2, scorePickup2, grabPickup3, scorePickup3;
 
@@ -34,7 +34,14 @@ public class ParkRed extends OpMode {
     }
 
     public void autonomousPathUpdate() {
+        switch (pathState) {
+            case 0:
                 follower.followPath(taxiPath);
+                setPathState(1);
+                break;
+            case 1:
+                break;
+        }
     }
 
     /** These change the states of the paths and actions. It will also reset the timers of the individual switches **/

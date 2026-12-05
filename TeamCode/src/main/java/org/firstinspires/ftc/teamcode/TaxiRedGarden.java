@@ -76,8 +76,6 @@ public class TaxiRedGarden extends OpMode {
     /** This method is called once at the init of the OpMode. **/
     @Override
     public void init() {
-        serializerServo = hardwareMap.get(Servo.class, "serializer");
-        intakeMotor = hardwareMap.get(DcMotorEx.class, "intake");
 //        shooterSubsystem = new ShooterSubsystem(shooterMotor1, shoo);
         pathTimer = new Timer();
         opmodeTimer = new Timer();
