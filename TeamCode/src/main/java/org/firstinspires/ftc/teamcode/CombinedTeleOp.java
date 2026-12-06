@@ -309,6 +309,10 @@ public class CombinedTeleOp extends OpMode {
         telemetry.addData("log file", csvFileName);
 
         telemetry.addLine("=== DRIVE ===");
+        // Robot position on the field (Pedro coordinates, inches; heading in degrees).
+        telemetry.addData("x", "%.1f", follower.getPose().getX());
+        telemetry.addData("y", "%.1f", follower.getPose().getY());
+        telemetry.addData("heading", "%.1f", Math.toDegrees(follower.getPose().getHeading()));
         telemetry.addData("LF power/speed", "%.2f / %.0f", driveLf.getPower(), Math.abs(driveLf.getVelocity()));
         telemetry.addData("RF power/speed", "%.2f / %.0f", driveRf.getPower(), Math.abs(driveRf.getVelocity()));
         telemetry.addData("LR power/speed", "%.2f / %.0f", driveLr.getPower(), Math.abs(driveLr.getVelocity()));
