@@ -65,7 +65,7 @@ public class CombinedTeleOp extends OpMode {
     // Launcher target speed (ticks/s). The first ball after spin-up was leaving at about
     // 1450-1540 and went to the right height, so start at 1500.
     // Fine-tune on the robot: gamepad 2 D-pad up / down changes it by SHOOTER_TARGET_STEP.
-    private double SHOOTER_TARGET_TICKS_PER_SECOND = 1450.0;
+    private double SHOOTER_TARGET_TICKS_PER_SECOND = 1410.0;   // was 1450 (Dec 6): shots too high
     private static final double SHOOTER_TARGET_STEP = 20.0;
     // The bottom feeder only pushes a ball up while the launcher speed is inside this window.
     // Below it: launcher is too slow (still spinning up, or recovering after a shot).
@@ -179,12 +179,16 @@ public class CombinedTeleOp extends OpMode {
         telemetryM.update();
 
         //Rest pose
-        if (gamepad1.leftBumperWasPressed()) {
-            follower.setPose(new Pose(follower.getPose().getX(), follower.getPose().getY(), 0));
-        }
-        if (gamepad1.left_trigger > 0) {
-            follower.setPose(new Pose(follower.getPose().getX(), follower.getPose().getY(), Math.PI));
-        }
+        // Disabled: both heading reset buttons are turned off so a driver can't change which way
+        // "forward" is during a match. Forward stays the way the robot faced when TeleOp started.
+        //   - gamepad 1 LEFT BUMPER set heading to 0 deg
+        //   - gamepad 1 LEFT TRIGGER set heading to 180 deg (any light touch flipped the controls)
+//        if (gamepad1.leftBumperWasPressed()) {
+//            follower.setPose(new Pose(follower.getPose().getX(), follower.getPose().getY(), 0));
+//        }
+//        if (gamepad1.left_trigger > 0) {
+//            follower.setPose(new Pose(follower.getPose().getX(), follower.getPose().getY(), Math.PI));
+//        }
 
         //slow mode
         if (gamepad1.rightBumperWasPressed()) {
@@ -197,16 +201,16 @@ public class CombinedTeleOp extends OpMode {
         //Normal Teleop driving
         if (!automatedDrive) {
             if (!slowMode) follower.setTeleOpDrive(
-                    -gamepad1.left_stick_y,
-                    -gamepad1.left_stick_x,
-                    -gamepad1.right_stick_x,
+                    -deadzone(gamepad1.left_stick_y),
+                    -deadzone(gamepad1.left_stick_x),
+                    -deadzone(gamepad1.right_stick_x),
                     false // Robot Centric
             );
             //SlowMode on
             else follower.setTeleOpDrive(
-                    -gamepad1.left_stick_y * slowModeMultiplier,
-                    -gamepad1.left_stick_x * slowModeMultiplier,
-                    -gamepad1.right_stick_x * slowModeMultiplier,
+                    -deadzone(gamepad1.left_stick_y) * slowModeMultiplier,
+                    -deadzone(gamepad1.left_stick_x) * slowModeMultiplier,
+                    -deadzone(gamepad1.right_stick_x) * slowModeMultiplier,
                     false // Robot Centric
             );
         }
@@ -309,6 +313,8 @@ public class CombinedTeleOp extends OpMode {
         telemetry.addData("log file", csvFileName);
 
         telemetry.addLine("=== DRIVE ===");
+        telemetry.addData("gamepad1 sticks (raw)", "LX %.2f  LY %.2f  RX %.2f",
+                gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x);
         // Robot position on the field (Pedro coordinates, inches; heading in degrees).
         telemetry.addData("x", "%.1f", follower.getPose().getX());
         telemetry.addData("y", "%.1f", follower.getPose().getY());
@@ -324,6 +330,14 @@ public class CombinedTeleOp extends OpMode {
                 flapServoLeft != null ? "OK" : "NOT IN CONFIG",
                 flapServoRight != null ? "OK" : "NOT IN CONFIG");
         telemetry.update();
+    }
+
+    // Sticks rarely rest at exactly 0. Anything smaller than this counts as 0 so the robot
+    // does not creep when nobody is touching the controller. Raise it (e.g. 0.08) if it still creeps.
+    private static final double STICK_DEADZONE = 0.05;
+
+    private static double deadzone(double value) {
+        return Math.abs(value) < STICK_DEADZONE ? 0.0 : value;
     }
 
     @Override

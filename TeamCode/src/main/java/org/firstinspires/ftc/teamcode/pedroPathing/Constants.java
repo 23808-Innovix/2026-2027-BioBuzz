@@ -42,7 +42,9 @@ public class Constants {
             .distanceUnit(DistanceUnit.INCH)
             .hardwareMapName("pinpoint")
             .encoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD)
-            .forwardEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD)
+            // Was FORWARD (copied from the 2025-26 robot). On this robot, driving forward in TeleOp
+            // made x go DOWN (73 -> -16), so it is flipped. Robot-forward must = +x for Pedro.
+            .forwardEncoderDirection(GoBildaPinpointDriver.EncoderDirection.REVERSED)
             // Was REVERSED (copied from the 2025-26 robot). On this robot, strafing left made y go DOWN,
             // so Pedro drove sideways the wrong way in auto. FORWARD makes robot-left = +y.
             .strafeEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD);
